@@ -1,20 +1,37 @@
+const http = require("http");
 const express  = require('express');
 //const mysql    = require('mysql2');
 const mysql = require('mysql2/promise');
+const socketapi = require("./socketapi");   // just require, don't init yet
+const app  = express();
+const PORT = process.env.PORT || 3000;
+
 const db = mysql.createPool({
   host    : 'localhost',
   user    : 'gajen',
-  password: 'kinkiniMinkini',
+  password: 'kinkiniminkini',
   database: 'groceryStore'
 });
 
 db.getConnection()
-  .then(connection => {
-    console.log('Connected to MySQL database.');
-    connection.release(); // return it to the pool
+  .then((connection) => {
+    console.log("Connected to MySQL database.");
+    connection.release();
+
+    // 1. inject the pool BEFORE the server starts
+    socketapi.init(db);
+
+    // 2. create server and attach socket.io
+    const server = http.createServer(app);
+    socketapi.io.attach(server);
+
+    // 3. only NOW start listening
+    server.listen(PORT, () => {
+      console.log(`Server is running on http://localhost:${PORT}`);
+    });
   })
-  .catch(err => {
-    console.error('DB connection failed:', err);
+  .catch((err) => {
+    console.error("DB connection failed:", err);
     process.exit(1);
   });
 
@@ -23,8 +40,7 @@ const path     = require('path');
 const fs       = require('fs');
 const md5      = require('md5');
 
-const app  = express();
-const PORT = process.env.PORT || 3000;
+
 
 // ─── CORS ────────────────────────────────────────────────────
 app.use((req, res, next) => {
@@ -38,29 +54,17 @@ app.use((req, res, next) => {
 const cors = require('cors');
 
 app.use(cors({
-  origin: '*', // or lock it to your app's domain
+  origin: '*', 
   methods: ['GET'],
 }));
 
-// THEN serve static files
 app.use('/images', express.static(path.join(__dirname, 'images')));
 
-// ─── BODY PARSERS ────────────────────────────────────────────
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// ─── STATIC FILE SERVING (uploaded images) ───────────────────
-app.use('/images', express.static(path.join(__dirname, 'images')));
-
-// ─── MULTER (file uploads) ───────────────────────────────────
 const upload = multer({ dest: 'tmp_uploads/' });
 
-// ─── MYSQL2 CONNECTION ────────────────────────────────────────
-
-
-
-
-// ─── HELPER ──────────────────────────────────────────────────
 const sendJson = (res, data) => res.json(data);
 
 app.post('/groceryStore/adminSignUp', async (req, res) => {
@@ -473,6 +477,7 @@ app.get('/groceryStore/getOrders', async (req, res) => {
         o.totalValue,
         o.serveType,
         DATE_FORMAT(o.createdOn, '%Y-%m-%d') AS dateOrdered,
+        DATE_FORMAT(o.serveTime, '%Y-%m-%d') AS serveDate,
         DATE_FORMAT(o.serveTime, '%H:%i') AS serveTime,
         TIME(o.createdOn)                 AS arrivedAt,
         o.status,
@@ -694,7 +699,6 @@ app.post('/groceryStore/receivedOrder', async (req, res) => {
   }
 });
 
-/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //available drivers for assignment
 app.get('/groceryStore/availableDrivers', async (req, res) => {
   const { orderID } = req.query;
@@ -902,13 +906,3 @@ app.use((err, req, res, next) => {
   console.error('Unhandled error:', err);
   res.status(500).json({ result: false, message: 'Internal Server Error' });
 });
-
-
-// ================================================================
-//  START SERVER
-// ================================================================
-app.listen(PORT, () => {
-  console.log(`Server is running on http://localhost:${PORT}`);
-});
-
-module.exports = app;
