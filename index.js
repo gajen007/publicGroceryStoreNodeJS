@@ -1,3 +1,4 @@
+require('dotenv').config(); // must be at the very top, before anything reads process.env
 const http = require("http");
 const express  = require('express');
 //const mysql    = require('mysql2');
@@ -5,6 +6,7 @@ const mysql = require('mysql2/promise');
 const socketapi = require("./socketapi");   // just require, don't init yet
 const app  = express();
 const PORT = process.env.PORT || 3000;
+const redisClient = require('./redisClient');
 
 const db = mysql.createPool({
     host: process.env.DB_HOST,
@@ -39,8 +41,6 @@ const multer   = require('multer');
 const path     = require('path');
 const fs       = require('fs');
 const md5      = require('md5');
-
-
 
 // ─── CORS ────────────────────────────────────────────────────
 app.use((req, res, next) => {
@@ -160,13 +160,35 @@ app.post('/groceryStore/driverLogin', async (req, res) => {
   }
 });
 
+//REDIS is used
+/*
+if db.query throws, you're currently not invalidating anything, which is fine,
+but if Redis itself is down, redisClient.get/setEx will throw and get uncaught since it's outside the try/catch.
+You may want to wrap the whole handler in try/catch, or at least add a .catch() fallback,
+so a Redis outage doesn't 500 your entire endpoint when your DB is otherwise healthy.
+*/
 app.get('/groceryStore/getAllCategories', async (req, res) => {
+  let cached = null;
+  try {
+    cached = await redisClient.get("allCategories");
+  } catch (err) {
+    console.error('Redis unavailable, falling back to DB', err);
+  }
+
+  if (cached) {
+    console.log("allCategories from cache");
+    return sendJson(res, JSON.parse(cached));
+  }
+
   const sql = 'SELECT c.categoryID, c.categoryName, c.imageURL, c.description, c.status FROM categories c ORDER BY c.categoryID';
   try {
     const [rows] = await db.query(sql);
-    sendJson(res, rows);
+    console.log("allCategories from DB");
+    redisClient.setEx("allCategories", 3600, JSON.stringify(rows)).catch(err => console.error('Cache set failed', err));
+    return sendJson(res, rows);
   } catch (err) {
-    sendJson(res, { result: false, message: 'Database Error' });
+    console.error(err);
+    return sendJson(res, { result: false, message: 'Database Error' });
   }
 });
 
